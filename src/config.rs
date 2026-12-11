@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
     pub theme: Option<String>,
     pub model: Option<String>,
+    /// last permission mode (only default / acceptEdits / auto are restored)
+    pub mode: Option<String>,
     pub sidebar: Option<bool>,
     pub follow_system: Option<bool>,
     pub dark_theme: Option<String>,

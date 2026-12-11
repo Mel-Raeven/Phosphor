@@ -347,7 +347,7 @@ pub fn draw(f: &mut Frame, app: &mut App, now: Instant) {
             }
             r
         }
-        Modal::Permission { tool, input, sel, .. } => {
+        Modal::Permission { tool, input, suggestions, sel, .. } => {
             let w = full.width.saturating_sub(4).min(84);
             let cw = w.saturating_sub(6) as usize;
             let detail = permission_detail(tool, input, cw, th, &app.cwd);
@@ -368,7 +368,7 @@ pub fn draw(f: &mut Frame, app: &mut App, now: Instant) {
             let by = inner.bottom() - 1;
             let labels = [
                 ("y", "Allow once".to_string()),
-                ("a", format!("Always allow {}", truncate(&display_name(tool), 18))),
+                ("a", format!("Always allow {}", truncate(&crate::app::always_label(tool, suggestions), 30))),
                 ("n", "Deny".to_string()),
             ];
             let mut x = inner.x + 2;

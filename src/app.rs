@@ -35,16 +35,19 @@ pub enum AppEvent {
 pub enum PermMode {
     Default,
     AcceptEdits,
+    /// Claude Code's classifier decides; only risky actions ask.
+    Auto,
     Plan,
     Bypass,
 }
 
 impl PermMode {
-    pub const ALL: [PermMode; 4] = [Self::Default, Self::AcceptEdits, Self::Plan, Self::Bypass];
+    pub const ALL: [PermMode; 5] = [Self::Default, Self::AcceptEdits, Self::Auto, Self::Plan, Self::Bypass];
     pub fn arg(self) -> &'static str {
         match self {
             Self::Default => "default",
             Self::AcceptEdits => "acceptEdits",
+            Self::Auto => "auto",
             Self::Plan => "plan",
             Self::Bypass => "bypassPermissions",
         }
@@ -53,6 +56,7 @@ impl PermMode {
         match self {
             Self::Default => "ask before acting",
             Self::AcceptEdits => "accept edits",
+            Self::Auto => "auto mode",
             Self::Plan => "plan mode",
             Self::Bypass => "bypass permissions",
         }
@@ -61,6 +65,7 @@ impl PermMode {
         match self {
             Self::Default => "◇",
             Self::AcceptEdits => "⏵⏵",
+            Self::Auto => "◈",
             Self::Plan => "⏸",
             Self::Bypass => "⚠",
         }
@@ -68,7 +73,8 @@ impl PermMode {
     pub fn next(self) -> Self {
         match self {
             Self::Default => Self::AcceptEdits,
-            Self::AcceptEdits => Self::Plan,
+            Self::AcceptEdits => Self::Auto,
+            Self::Auto => Self::Plan,
             Self::Plan => Self::Bypass,
             Self::Bypass => Self::Default,
         }
@@ -100,6 +106,7 @@ pub const SLASH: &[(&str, &str)] = &[
     ("/resume", "Browse past chats"),
     ("/model", "Switch model"),
     ("/mode", "Change permission mode"),
+    ("/allow", "Always allow a command here (e.g. /allow cargo build)"),
     ("/theme", "Change theme"),
     ("/expand", "Toggle tool output details"),
     ("/copy", "Copy last response to clipboard"),
@@ -122,7 +129,8 @@ pub enum Modal {
     Models { sel: usize },
     /// Row 0 is "Auto"; row i+1 is THEMES[i].
     Themes { sel: usize, original: usize, original_auto: bool },
-    Permission { request_id: String, tool: String, input: Value, sel: usize },
+    /// `suggestions` are the CLI's `permission_suggestions` (rules for "always allow").
+    Permission { request_id: String, tool: String, input: Value, suggestions: Value, sel: usize },
     Question(Box<QuestionState>),
     /// `ExitPlanMode`: review Claude's plan. sel 0 = auto-accept edits, 1 = ask before edits, 2 = keep planning
     Plan { request_id: String, input: Value, sel: usize, scroll: u16, feedback: String },
@@ -462,7 +470,7 @@ pub struct App {
     /// pasted images waiting to be sent, keyed by their `[Image #n]` number
     images: Vec<(usize, crate::clipboard::Image)>,
     image_seq: usize,
-    perm_queue: VecDeque<(String, String, Value)>,
+    perm_queue: VecDeque<(String, String, Value, Value)>,
     pub allowed_tools: HashSet<String>,
 
     pub sidebar_open: bool,
@@ -526,6 +534,13 @@ impl App {
             (false, _) => cfg.theme.as_deref().map(theme::index_of).unwrap_or(0),
         };
         let model_override = args.model.clone().or(cfg.model.clone());
+        // plan/bypass are never restored: each launch should start somewhere safe
+        let saved_mode = cfg
+            .mode
+            .as_deref()
+            .and_then(PermMode::parse)
+            .filter(|m| matches!(m, PermMode::Default | PermMode::AcceptEdits | PermMode::Auto))
+            .unwrap_or(PermMode::Default);
         let model_idx = model_override
             .as_deref()
             .and_then(|m| MODELS.iter().position(|o| o.id == Some(m)))
@@ -545,7 +560,7 @@ impl App {
             model_idx,
             model_override,
             active_model: None,
-            mode: args.mode.unwrap_or(PermMode::Default),
+            mode: args.mode.unwrap_or(saved_mode),
             session_id: None,
             session_title: None,
             backend: None,
@@ -1595,6 +1610,10 @@ impl App {
         }
         self.mode = m;
         self.needs_respawn = true;
+        if matches!(m, PermMode::Default | PermMode::AcceptEdits | PermMode::Auto) {
+            self.cfg.mode = Some(m.arg().to_string());
+            self.cfg.save();
+        }
         let lvl = if m == PermMode::Bypass { Level::Warn } else { Level::Info };
         self.toast(format!("{} {}", m.glyph(), m.label()), lvl);
     }
@@ -1810,6 +1829,7 @@ impl App {
                     self.toast(format!("Model · {arg}"), Level::Success);
                 }
             }
+            "allow" => self.allow_rule(arg),
             "mode" => match PermMode::parse(arg) {
                 Some(m) => self.set_mode(m),
                 None => self.set_mode(self.mode.next()),
@@ -1955,22 +1975,89 @@ impl App {
         self.perm_queue.clear();
     }
 
+    /// `/allow <command or rule>`: add an allow rule to this project's `.claude/settings.local.json`,
+    /// the same file Claude Code itself writes "don't ask again" rules to.
+    fn allow_rule(&mut self, arg: &str) {
+        let path = std::path::Path::new(&self.cwd).join(".claude").join("settings.local.json");
+        let mut v: Value = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| serde_json::json!({}));
+        let arg = arg.trim();
+        if arg.is_empty() {
+            let rules: Vec<String> = v["permissions"]["allow"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|r| r.as_str().map(|s| format!("  • {s}"))).collect())
+                .unwrap_or_default();
+            let msg = if rules.is_empty() {
+                "No always-allow rules for this project yet. Add one with /allow <command>, e.g. /allow cargo build"
+                    .to_string()
+            } else {
+                format!("Always allowed in this project ({}):\n{}", path.display(), rules.join("\n"))
+            };
+            self.push(BlockKind::Notice(msg, Level::Info));
+            return;
+        }
+        let rule = rule_from_arg(arg);
+        if !v["permissions"].is_object() {
+            v["permissions"] = serde_json::json!({});
+        }
+        if !v["permissions"]["allow"].is_array() {
+            v["permissions"]["allow"] = serde_json::json!([]);
+        }
+        let list = v["permissions"]["allow"].as_array_mut().expect("just set");
+        if list.iter().any(|r| r.as_str() == Some(&rule)) {
+            self.toast(format!("{rule} is already allowed"), Level::Info);
+            return;
+        }
+        list.push(Value::String(rule.clone()));
+        let saved = path.parent().map(std::fs::create_dir_all).transpose().is_ok()
+            && serde_json::to_string_pretty(&v).is_ok_and(|s| std::fs::write(&path, s + "\n").is_ok());
+        if saved {
+            // restart the CLI on the next message so it picks the rule up
+            self.needs_respawn = true;
+            self.toast(format!("Always allowing {rule} in this project"), Level::Success);
+        } else {
+            self.toast(format!("Couldn't write {}", path.display()), Level::Error);
+        }
+    }
+
     fn answer_permission(&mut self, choice: usize) {
-        let Some(Modal::Permission { request_id, tool, input, .. }) = self.modal.take() else { return };
+        let Some(Modal::Permission { request_id, tool, input, suggestions, .. }) = self.modal.take() else { return };
         let allow = choice < 2;
+        let updates = if choice == 1 { persistent_updates(&suggestions) } else { Vec::new() };
         if choice == 1 {
-            self.allowed_tools.insert(tool.clone());
-            self.toast(format!("Always allowing {tool} this chat"), Level::Success);
+            if updates.is_empty() {
+                // the CLI offered no rule: remember the whole tool for this chat
+                self.allowed_tools.insert(tool.clone());
+                self.toast(format!("Always allowing {tool} this chat"), Level::Success);
+            } else {
+                let what = always_label(&tool, &suggestions);
+                self.toast(format!("Always allowing {what} in this project"), Level::Success);
+                if let Some(m) = updates.iter().find(|u| u["type"] == "setMode").and_then(|u| u["mode"].as_str()) {
+                    if let Some(m) = PermMode::parse(m) {
+                        self.mode = m;
+                    }
+                }
+            }
         }
         if let Some(b) = &self.backend {
-            b.permission(&request_id, allow, &input);
+            if updates.is_empty() {
+                b.permission(&request_id, allow, &input);
+            } else {
+                b.control_success(
+                    &request_id,
+                    serde_json::json!({ "behavior": "allow", "updatedInput": input, "updatedPermissions": updates }),
+                );
+            }
         }
         if allow && tool == "EnterPlanMode" {
             // Claude switched itself into plan mode; mirror it without a restart
             self.mode = PermMode::Plan;
         }
-        if let Some((rid, t, inp)) = self.perm_queue.pop_front() {
-            self.show_permission(rid, t, inp);
+        if let Some((rid, t, inp, sug)) = self.perm_queue.pop_front() {
+            self.show_permission(rid, t, inp, sug);
         }
     }
 
@@ -2004,8 +2091,8 @@ impl App {
                 self.toast("Keep planning", Level::Info);
             }
         }
-        if let Some((rid, t, inp)) = self.perm_queue.pop_front() {
-            self.show_permission(rid, t, inp);
+        if let Some((rid, t, inp, sug)) = self.perm_queue.pop_front() {
+            self.show_permission(rid, t, inp, sug);
         }
     }
 
@@ -2032,14 +2119,14 @@ impl App {
                 _ => b.permission(&q.request_id, false, &q.input),
             }
         }
-        if let Some((rid, t, inp)) = self.perm_queue.pop_front() {
-            self.show_permission(rid, t, inp);
+        if let Some((rid, t, inp, sug)) = self.perm_queue.pop_front() {
+            self.show_permission(rid, t, inp, sug);
         }
     }
 
-    fn show_permission(&mut self, request_id: String, tool: String, input: Value) {
+    fn show_permission(&mut self, request_id: String, tool: String, input: Value, suggestions: Value) {
         if matches!(self.modal, Some(Modal::Permission { .. } | Modal::Question(_) | Modal::Plan { .. })) {
-            self.perm_queue.push_back((request_id, tool, input));
+            self.perm_queue.push_back((request_id, tool, input, suggestions));
             return;
         }
         if tool == "ExitPlanMode" {
@@ -2081,7 +2168,7 @@ impl App {
         self.notify_away("Claude needs permission", &body);
         self.modal = None;
         util::bell();
-        self.open_modal(Modal::Permission { request_id, tool, input, sel: 0 });
+        self.open_modal(Modal::Permission { request_id, tool, input, suggestions, sel: 0 });
     }
 
     // ───────────────────────── protocol ─────────────────────────
@@ -2156,7 +2243,7 @@ impl App {
                 match req["subtype"].as_str() {
                     Some("can_use_tool") => {
                         let tool = req["tool_name"].as_str().unwrap_or("tool").to_string();
-                        self.show_permission(rid, tool, req["input"].clone());
+                        self.show_permission(rid, tool, req["input"].clone(), req["permission_suggestions"].clone());
                     }
                     _ => {
                         if let Some(b) = &self.backend {
@@ -2481,4 +2568,57 @@ fn fuzzy(hay: &str, needle: &str) -> Option<i32> {
         }
     }
     Some(score)
+}
+
+/// `/allow` argument → permission rule. `cargo build` → `Bash(cargo build:*)`;
+/// rules (`Bash(git log:*)`) and bare tool names (`WebFetch`) pass through.
+fn rule_from_arg(arg: &str) -> String {
+    let is_tool = !arg.contains(' ') && arg.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+    if arg.contains('(') || is_tool {
+        arg.to_string()
+    } else {
+        format!("Bash({}:*)", arg.trim_end_matches(":*").trim_end_matches('*').trim())
+    }
+}
+
+/// The CLI's permission suggestions, with rule additions moved to the project's local settings so
+/// "always allow" survives this chat (as Claude Code's own "don't ask again" does).
+fn persistent_updates(suggestions: &Value) -> Vec<Value> {
+    let Some(arr) = suggestions.as_array() else { return Vec::new() };
+    arr.iter()
+        .map(|u| {
+            let mut u = u.clone();
+            if u["type"] == "addRules" || u["type"] == "addDirectories" {
+                u["destination"] = Value::String("localSettings".into());
+            }
+            u
+        })
+        .collect()
+}
+
+/// Short description of what "always allow" will allow, from the CLI's suggestions.
+pub fn always_label(tool: &str, suggestions: &Value) -> String {
+    let mut parts = Vec::new();
+    for u in suggestions.as_array().into_iter().flatten() {
+        match u["type"].as_str() {
+            Some("addRules") | Some("replaceRules") => {
+                for r in u["rules"].as_array().into_iter().flatten() {
+                    let name = r["toolName"].as_str().unwrap_or(tool);
+                    match r["ruleContent"].as_str() {
+                        Some(c) if name == "Bash" => parts.push(c.trim_end_matches(":*").trim_end_matches(" *").to_string()),
+                        Some(c) => parts.push(format!("{name}({c})")),
+                        None => parts.push(name.to_string()),
+                    }
+                }
+            }
+            Some("setMode") if u["mode"] == "acceptEdits" => parts.push("edits".into()),
+            Some("addDirectories") => {
+                for d in u["directories"].as_array().into_iter().flatten() {
+                    parts.push(d.as_str().unwrap_or("dir").to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    if parts.is_empty() { crate::ui::blocks::display_name(tool) } else { parts.join(", ") }
 }

@@ -21,7 +21,11 @@ phosphor -m claude-opus-5-5 --mode acceptEdits
 
 - Streaming markdown with syntax-highlighted code panels, tables, task lists and quotes
 - Tool cards with live spinners, diffs for edits, collapsible output (click or `ctrl+o`) and sub-agent progress
-- In-app permission dialogs (allow once / always for this chat / deny)
+- In-app permission dialogs (allow once / always allow in this project / deny). "Always allow" saves the
+  rule Claude Code suggests (e.g. `Bash(cargo build:*)`) to `.claude/settings.local.json`, like Claude Code does
+- `/allow cargo build` adds an always-allow rule yourself; `/allow` lists them
+- Auto mode (`◈`, via `shift+tab` or `--mode auto`): Claude Code's classifier approves safe actions and only
+  asks about risky ones. Your last mode (ask / accept edits / auto) is remembered between runs
 - Chat-history sidebar grouped by day (`ctrl+b`), command palette (`ctrl+k`), slash commands with autocomplete
 - Model picker (`alt+m`), permission modes (`shift+tab`) and 5 themes (`ctrl+t`, saved between runs)
 - Effects: coalescing logo, twinkling starfield, sweep-in messages, flowing gradient border while Claude works,

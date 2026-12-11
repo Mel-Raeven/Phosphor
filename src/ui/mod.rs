@@ -654,6 +654,7 @@ fn mode_color(m: PermMode, th: &Theme) -> Color {
     match m {
         PermMode::Default => th.muted,
         PermMode::AcceptEdits => th.success,
+        PermMode::Auto => th.accent,
         PermMode::Plan => th.info,
         PermMode::Bypass => th.error,
     }
