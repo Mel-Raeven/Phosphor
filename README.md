@@ -7,6 +7,10 @@ It drives your installed `claude` CLI in headless stream-json mode. It uses your
 existing login, tools, permissions, `CLAUDE.md`, MCP servers and settings. Chats
 are ordinary Claude Code sessions, so `claude --resume` sees them too.
 
+<p align="center">
+  <img src="docs/screenshots/hero.png" alt="phosphor showing a chat with an edit diff, a test run and a markdown table" width="100%">
+</p>
+
 ## Install
 
 ```sh
@@ -27,7 +31,7 @@ phosphor -m claude-opus-5-5 --mode acceptEdits
 - Auto mode (`◈`, via `shift+tab` or `--mode auto`): Claude Code's classifier approves safe actions and only
   asks about risky ones. Your last mode (ask / accept edits / auto) is remembered between runs
 - Chat-history sidebar grouped by day (`ctrl+b`), command palette (`ctrl+k`), slash commands with autocomplete
-- Model picker (`alt+m`), permission modes (`shift+tab`) and 5 themes (`ctrl+t`, saved between runs)
+- Model picker (`alt+m`), permission modes (`shift+tab`) and 7 themes (`ctrl+t`, saved between runs)
 - Effects: coalescing logo, twinkling starfield, sweep-in messages, flowing gradient border while Claude works,
   shimmering status line, chats that break apart on `/new`, theme-switch wipe, sliding toasts, smooth scrolling
 - Message queueing while Claude works, prompt history, `/copy` (OSC 52 clipboard), `/export` to markdown
@@ -51,6 +55,64 @@ The permission mode switches immediately, without restarting the session.
 
 When Claude uses `AskUserQuestion`, phosphor shows a question dialog (single/multi-select, plus a
 free-text "Other" answer) and sends your answers back to Claude.
+
+## Tour
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/welcome.png" alt="Welcome screen with the gradient PHOSPHOR logo"></td>
+    <td width="50%"><img src="docs/screenshots/palette.png" alt="Command palette filtered to modes and models"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Welcome screen, with recent chats and shortcuts</sub></td>
+    <td align="center"><sub>Command palette (<code>ctrl+k</code>)</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/permission.png" alt="Permission dialog for a cargo bench command"></td>
+    <td width="50%"><img src="docs/screenshots/plan.png" alt="Plan review dialog in the Signal theme"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Permission prompt with project-wide "always allow"</sub></td>
+    <td align="center"><sub>Plan review when Claude leaves plan mode</sub></td>
+  </tr>
+</table>
+
+## Themes
+
+Cycle with `ctrl+t`, pick with `/theme`, or let **Auto** follow your system's light/dark setting.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/theme-ember.png" alt="Ember theme"></td>
+    <td width="50%"><img src="docs/screenshots/theme-midnight.png" alt="Midnight theme"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Ember</b></td>
+    <td align="center"><b>Midnight</b></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/theme-synthwave.png" alt="Synthwave theme"></td>
+    <td><img src="docs/screenshots/theme-forest.png" alt="Forest theme"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Synthwave</b></td>
+    <td align="center"><b>Forest</b></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/theme-paper.png" alt="Paper theme"></td>
+    <td><img src="docs/screenshots/theme-daylight.png" alt="Daylight theme"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Paper</b></td>
+    <td align="center"><b>Daylight</b></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/screenshots/theme-signal.png" alt="Signal theme" width="50%"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><b>Signal</b>: hard-edged graphic chrome with decode and glitch effects</td>
+  </tr>
+</table>
 
 ## Projects
 
